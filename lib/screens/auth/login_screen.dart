@@ -9,6 +9,7 @@ import '../../services/admin_service.dart';
 import '../../services/backend_api_service.dart';
 import '../../services/backend_config.dart';
 import '../../services/google_auth_service.dart';
+import '../../services/owner_recovery_service.dart';
 import '../../services/supabase_sync_service.dart';
 import '../admin/admin_dashboard.dart';
 import '../../services/business_info_service.dart';
@@ -164,7 +165,12 @@ class _LoginScreenState extends State<LoginScreen> {
       }
 
       final email = googleUser['email']?.toString().trim().toLowerCase() ?? '';
-      final owner = _userService.getUserByEmail(email);
+      var owner = _userService.getUserByEmail(email);
+      var initializedByRecovery = false;
+      if (owner == null) {
+        owner = await OwnerRecoveryService().recover();
+        initializedByRecovery = owner != null;
+      }
       if (owner == null || owner.role != user_model.UserRole.owner) {
         await googleAuth.clearSession();
         if (!mounted) return;
@@ -190,17 +196,21 @@ class _LoginScreenState extends State<LoginScreen> {
         return;
       }
 
-      await GetIt.I<SupabaseSyncService>().initializeBusiness(
-        businessName: owner.name,
-        ownerEmail: owner.email,
-        existingBusinessId: owner.businessId,
-      );
+      final verifiedOwner = owner;
+
+      if (!initializedByRecovery) {
+        await GetIt.I<SupabaseSyncService>().initializeBusiness(
+          businessName: verifiedOwner.name,
+          ownerEmail: verifiedOwner.email,
+          existingBusinessId: verifiedOwner.businessId,
+        );
+      }
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) =>
-              LoadingScreen(destination: OwnerDashboard(user: owner)),
+              LoadingScreen(destination: OwnerDashboard(user: verifiedOwner)),
         ),
       );
     } catch (e) {

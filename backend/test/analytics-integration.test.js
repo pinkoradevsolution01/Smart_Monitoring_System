@@ -66,6 +66,40 @@ async function withServer(router, prefix, run) {
   }
 }
 
+test('existing owner recovery verifies Google identity and active entitlement without writing', async () => {
+  let row = {id: 'google-a', email: 'owner@example.com', full_name: 'Owner', role: 'owner', is_active: 1, business_id: 'business-a', business_active: 1, business_owner_email: 'owner@example.com'};
+  let entitled = true;
+  let cancelled = false;
+  const db = { async query(sql) {
+    if (sql.includes('FROM cancelled_subscribers')) return cancelled ? [{id: 1}] : [];
+    if (sql.includes('FROM users u LEFT JOIN businesses')) return row ? [row] : [];
+    if (sql.includes('FROM activation_code_requests r')) return entitled ? [{activation_code: 'code-a'}] : [];
+    throw new Error(`Unexpected or mutating SQL: ${sql}`);
+  }};
+  const loaded = loadRouter('auth', db);
+  const auth = signTestSession({userId: 'google-a', role: 'google_user', email: 'owner@example.com'});
+  try {
+    await withServer(loaded.router, '/api/auth', async base => {
+      const get = () => fetch(`${base}/api/auth/google/existing-owner`, {headers: {Authorization: `Bearer ${auth}`}});
+      const ok = await get();
+      assert.equal(ok.status, 200);
+      assert.equal((await ok.json()).user.businessId, 'business-a');
+      row = {...row, id: 'different-id'};
+      assert.equal((await get()).status, 403);
+      row = {...row, id: 'google-a', is_active: 0};
+      assert.equal((await get()).status, 403);
+      row = {...row, is_active: 1};
+      entitled = false;
+      assert.equal((await get()).status, 403);
+      cancelled = true;
+      assert.equal((await get()).status, 403);
+      cancelled = false;
+      row = null;
+      assert.equal((await (await get()).json()).registered, false);
+    });
+  } finally { loaded.restore(); }
+});
+
 function analyticsDb(calls) {
   return {
     async query(sql, params = []) {

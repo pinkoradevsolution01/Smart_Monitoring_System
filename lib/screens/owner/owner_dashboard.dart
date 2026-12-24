@@ -32,7 +32,6 @@ import '../../services/pos_service.dart';
 import '../../services/smart_plus_notification_service.dart';
 import '../../theme.dart';
 import '../../utils/interaction_feedback.dart';
-import '../../utils/currency_formatter.dart';
 import 'package:smart_monitoring_system/widgets/header_clock.dart';
 import 'package:smart_monitoring_system/widgets/smart_plus_notification_button.dart';
 import 'package:smart_monitoring_system/screens/shared/settings_screen.dart';
@@ -201,28 +200,6 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
         .where((product) => product.lowStock || product.quantity == 0)
         .length;
     final now = DateTime.now();
-    final todaySales = _dashboardSales.where(
-      (sale) =>
-          sale.status == SaleStatus.completed &&
-          sale.saleDate.year == now.year &&
-          sale.saleDate.month == now.month &&
-          sale.saleDate.day == now.day,
-    );
-    final todayRevenue = todaySales.fold<double>(
-      0,
-      (sum, sale) => sum + sale.totalAmount,
-    );
-    final productsById = {
-      for (final product in _dashboardProducts) product.id: product,
-    };
-    final estimatedProfit = todaySales.fold<double>(0, (sum, sale) {
-      final saleProfit = sale.items.fold<double>(0, (itemSum, item) {
-        final buyingPrice =
-            productsById[item.productId]?.buyingPrice ?? item.unitPrice;
-        return itemSum + (item.total - (buyingPrice * item.quantity));
-      });
-      return sum + saleProfit;
-    });
     final todayPoints = _dashboardSales
         .where(
           (sale) =>
@@ -410,9 +387,7 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                   const SizedBox(height: 20),
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final columns = constraints.maxWidth >= 900
-                          ? 4
-                          : constraints.maxWidth >= 600
+                      final columns = constraints.maxWidth >= 600
                           ? 2
                           : 1;
                       return GridView.count(
@@ -423,24 +398,6 @@ class _OwnerDashboardState extends State<OwnerDashboard> {
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         children: [
-                          AppMetricCard(
-                            label: 'Sales today',
-                            value: AppCurrency.peso(todayRevenue),
-                            icon: Icons.payments_outlined,
-                            color: Theme.of(context).colorScheme.primary,
-                            detail: _metricsLoading
-                                ? 'Updating business data...'
-                                : '${todaySales.length} completed transactions',
-                          ),
-                          AppMetricCard(
-                            label: 'Estimated profit',
-                            value: AppCurrency.peso(estimatedProfit),
-                            icon: Icons.trending_up_outlined,
-                            color: AppColors.successGreen,
-                            detail: _metricsLoading
-                                ? 'Updating business data...'
-                                : 'Based on current product cost',
-                          ),
                           AppMetricCard(
                             label: 'Low-stock alerts',
                             value: '$lowStockCount',

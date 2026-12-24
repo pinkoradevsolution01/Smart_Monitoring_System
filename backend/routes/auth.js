@@ -8,6 +8,7 @@ const {
 const { query, execute } = require('../db');
 const { escapeHtml, sendEmail } = require('../services/resend_email');
 const { signSession, tokenFromRequest, verifySession } = require('../security/session_tokens');
+const { activeEntitlementForOwner } = require('../security/business_access');
 
 const router = express.Router();
 const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID || '';
@@ -513,6 +514,39 @@ router.post('/owner-pin/verify', async (req, res) => {
   } catch (error) {
     console.error('Owner PIN verification error:', error);
     return res.status(500).json({ success: false, message: 'PIN verification failed.' });
+  }
+});
+
+// Read-only recovery for an existing owner on a replacement device.
+router.get('/google/existing-owner', verifyToken, async (req, res) => {
+  if (req.user?.role !== 'google_user' || !req.user.userId || !req.user.email) {
+    return res.status(403).json({ success: false, message: 'Google owner sign-in is required.' });
+  }
+  try {
+    const email = String(req.user.email).trim().toLowerCase();
+    const cancelled = await query('SELECT id FROM cancelled_subscribers WHERE LOWER(email) = ? LIMIT 1', [email]);
+    if (cancelled.length) return res.status(403).json({ success: false, message: 'This subscriber account has been cancelled.' });
+    const rows = await query(
+      `SELECT u.id, u.email, u.full_name, u.contact_number, u.role, u.auth_method, u.is_active, u.business_id, b.is_active AS business_active, b.owner_email AS business_owner_email
+       FROM users u LEFT JOIN businesses b ON b.id = u.business_id
+       WHERE LOWER(u.email) = ? LIMIT 2`,
+      [email],
+    );
+    if (!rows.length) return res.json({ success: true, registered: false });
+    if (rows.length !== 1 || String(rows[0].id) !== String(req.user.userId)) {
+      return res.status(403).json({ success: false, message: 'This Google identity does not match the registered owner. Contact support.' });
+    }
+    const user = rows[0];
+    if (String(user.role).toLowerCase() !== 'owner' || Number(user.is_active) !== 1 || !user.business_id || Number(user.business_active) !== 1 || String(user.business_owner_email || '').trim().toLowerCase() !== email) {
+      return res.status(403).json({ success: false, message: 'This owner account or business is inactive or unavailable.' });
+    }
+    if (!(await activeEntitlementForOwner(email))) {
+      return res.status(403).json({ success: false, message: 'This business subscription is inactive, cancelled, revoked, or expired.' });
+    }
+    return res.json({ success: true, registered: true, user: { id: user.id, email: user.email, fullName: user.full_name, contactNumber: user.contact_number, businessId: user.business_id } });
+  } catch (error) {
+    console.error('Existing owner lookup error:', error);
+    return res.status(500).json({ success: false, message: 'Could not verify the owner account.' });
   }
 });
 

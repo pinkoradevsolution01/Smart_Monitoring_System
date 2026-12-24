@@ -32,6 +32,7 @@ class _SalesReportScreenState extends State<SalesReportScreen>
   late TabController _tabController;
   DateTimeRange? _range;
   double _dailyTotal = 0.0;
+  double _dailyEstimatedProfit = 0.0;
   double _dailyTransferFees = 0.0;
   int _dailyTransactions = 0;
   double _dailyAverage = 0.0;
@@ -174,6 +175,14 @@ class _SalesReportScreenState extends State<SalesReportScreen>
     final start = DateTime(day.year, day.month, day.day);
     final end = DateTime(day.year, day.month, day.day, 23, 59, 59, 999);
     final allSales = await db.getAllSales(startDate: start, endDate: end);
+    final products = await db.getAllProducts();
+    final productsById = {for (final product in products) product.id: product};
+    final estimatedProfit = allSales.where((sale) => sale.status == SaleStatus.completed).fold<double>(0, (sum, sale) {
+      return sum + sale.items.fold<double>(0, (itemSum, item) {
+        final buyingPrice = productsById[item.productId]?.buyingPrice ?? item.unitPrice;
+        return itemSum + item.total - (buyingPrice * item.quantity);
+      });
+    });
     double transferFees = 0.0;
     debugPrint(
       '📊 Owner: Calculating transfer fees from ${allSales.length} sales',
@@ -198,6 +207,7 @@ class _SalesReportScreenState extends State<SalesReportScreen>
     if (mounted) {
       setState(() {
         _dailyTotal = total;
+        _dailyEstimatedProfit = estimatedProfit;
         _dailyTransferFees = transferFees;
         _dailyTransactions = tx;
         _dailyAverage = tx > 0 ? total / tx : 0.0;
@@ -1575,6 +1585,7 @@ class _SalesReportScreenState extends State<SalesReportScreen>
                     _DailySummary(
                       loading: _loadingDaily,
                       total: _dailyTotal,
+                      estimatedProfit: _dailyEstimatedProfit,
                       transferFees: _dailyTransferFees,
                       transactions: _dailyTransactions,
                       average: _dailyAverage,
@@ -1899,6 +1910,7 @@ class _TopCustomerHighlight extends StatelessWidget {
 class _DailySummary extends StatelessWidget {
   final bool loading;
   final double total;
+  final double estimatedProfit;
   final double transferFees;
   final int transactions;
   final double average;
@@ -1910,6 +1922,7 @@ class _DailySummary extends StatelessWidget {
   const _DailySummary({
     required this.loading,
     required this.total,
+    required this.estimatedProfit,
     required this.transferFees,
     required this.transactions,
     required this.average,
@@ -2005,6 +2018,19 @@ class _DailySummary extends StatelessWidget {
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 12),
+                  _buildSummaryCard(
+                    context,
+                    'Estimated profit (selected day)',
+                    AppCurrency.peso(estimatedProfit),
+                    Icons.trending_up_outlined,
+                    Colors.teal,
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Based on current product costs; excludes operating expenses.',
+                    style: TextStyle(fontSize: 12),
                   ),
                   const SizedBox(height: 12),
                   Row(

@@ -6,6 +6,7 @@ import '../../models/user.dart' as user_model;
 import '../../services/developer_service.dart';
 import '../../services/user_service.dart';
 import '../../services/google_auth_service.dart';
+import '../../services/owner_recovery_service.dart';
 import '../../utils/oauth_checker.dart';
 import '../../utils/policy_dialogs.dart';
 import 'package_selection_screen.dart';
@@ -162,6 +163,16 @@ class _OwnerRegistrationScreenState extends State<OwnerRegistrationScreen>
             ),
             backgroundColor: Colors.orange,
           ),
+        );
+        return;
+      }
+
+      final recoveredOwner = await OwnerRecoveryService().recover();
+      if (recoveredOwner != null) {
+        if (!mounted) return;
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => OwnerDashboard(user: recoveredOwner)),
+          (route) => false,
         );
         return;
       }

@@ -257,83 +257,6 @@ class _ManageOwnerAccountScreenState extends State<ManageOwnerAccountScreen> {
   }
   */
 
-  Future<void> _deleteOwner() async {
-    if (_owner == null) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Owner Account'),
-        content: const Text(
-          'This will permanently delete the owner account. Continue?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(AppLocalizations.t('cancel')),
-          ),
-          // ignore: sort_child_properties_last
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-
-    if (BackendConfig.useRestBackend) {
-      try {
-        final response = await _api.deleteJson(
-          'auth/users/${Uri.encodeComponent(_owner!.id)}',
-        );
-        if (response is! Map<String, dynamic> || response['success'] != true) {
-          throw Exception('Failed to delete owner in backend');
-        }
-      } catch (e) {
-        final error = e.toString().toLowerCase();
-        // The backend is authoritative. A local owner record that the backend
-        // explicitly cannot find is stale device cache, so remove only that
-        // cached record. Do not do this for connectivity or authorization
-        // errors; those must still protect the server account.
-        if (error.contains('not found')) {
-          final removed = await _userService.deleteLocalCachedUser(_owner!.id);
-          if (!mounted) return;
-          if (removed) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Stale local owner account removed from this device.'),
-              ),
-            );
-            Navigator.of(context).pop();
-            return;
-          }
-        }
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Failed to delete owner from MySQL: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-        return;
-      }
-    }
-
-    final success = await _userService.deleteUserPermanently(_owner!.id);
-    if (!mounted) return;
-    if (success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.t('account_deleted'))),
-      );
-      Navigator.of(context).pop();
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(AppLocalizations.t('action_failed'))),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -448,52 +371,6 @@ class _ManageOwnerAccountScreenState extends State<ManageOwnerAccountScreen> {
                           onPressed: _showChangePinDialog,
                           icon: const Icon(Icons.pin),
                           label: const Text('Change PIN'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.red.shade50,
-                    border: Border.all(color: Colors.red.shade300),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Icon(Icons.warning_amber, color: Colors.red.shade700),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Danger Zone',
-                            style: Theme.of(context).textTheme.titleMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.red.shade700,
-                                ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Deleting the owner account will remove login access and related data.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 12),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          onPressed: _deleteOwner,
-                          icon: const Icon(Icons.delete_forever),
-                          label: const Text('Delete Owner Account'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: Colors.red,
-                            side: BorderSide(color: Colors.red.shade700),
-                          ),
                         ),
                       ),
                     ],
