@@ -537,14 +537,14 @@ async function currentOwnerSuggestions(businessId, dependencies = {}) {
     dbQuery(
       `SELECT name, quantity
          FROM products
-        WHERE business_id = ? AND quantity <= 0
+        WHERE business_id = ? AND is_deleted = 0 AND quantity <= 0
         ORDER BY name ASC LIMIT 3`,
       [businessId],
     ),
     dbQuery(
       `SELECT name, quantity, low_stock_threshold
          FROM products
-        WHERE business_id = ?
+        WHERE business_id = ? AND is_deleted = 0
           AND quantity > 0
           AND quantity <= low_stock_threshold
         ORDER BY quantity ASC, name ASC LIMIT 3`,
@@ -655,14 +655,14 @@ async function evaluateOwnerAlert(businessId, dependencies = {}) {
     dbQuery(
       `SELECT name, quantity
          FROM products
-        WHERE business_id = ? AND quantity <= 0
+        WHERE business_id = ? AND is_deleted = 0 AND quantity <= 0
         ORDER BY name ASC LIMIT 3`,
       [businessId],
     ),
     dbQuery(
       `SELECT name, quantity, low_stock_threshold
          FROM products
-        WHERE business_id = ?
+        WHERE business_id = ? AND is_deleted = 0
           AND quantity > 0
           AND quantity <= low_stock_threshold
         ORDER BY quantity ASC, name ASC LIMIT 3`,

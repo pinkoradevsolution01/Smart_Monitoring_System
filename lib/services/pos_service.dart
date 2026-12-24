@@ -97,9 +97,15 @@ class POSService extends ChangeNotifier {
     return rows;
   }
 
-  Future<void> deleteProduct(int id) async {
+  Future<void> deleteProduct(
+    int id, {
+    bool requireCloudConfirmation = false,
+  }) async {
     _requireLiveDataAccess();
-    await _databaseService.deleteProduct(id);
+    await _databaseService.deleteProduct(
+      id,
+      requireCloudConfirmation: requireCloudConfirmation,
+    );
     await loadProducts();
     _queueCloudSync();
   }

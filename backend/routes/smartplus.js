@@ -179,7 +179,7 @@ async function recheckActionData(action, businessId) {
     }
     const [product] = await query(
       `SELECT id, name, quantity, low_stock_threshold
-         FROM products WHERE business_id = ? AND id = ? LIMIT 1`,
+         FROM products WHERE business_id = ? AND id = ? AND is_deleted = 0 LIMIT 1`,
       [businessId, productId],
     );
     if (!product) return { ok: false, message: 'The proposed product no longer exists for this business.' };
@@ -190,7 +190,7 @@ async function recheckActionData(action, businessId) {
   }
   if (action.action_type === 'price_change_proposal' && proposal.productId != null) {
     const [product] = await query(
-      `SELECT id FROM products WHERE business_id = ? AND id = ? LIMIT 1`,
+      `SELECT id FROM products WHERE business_id = ? AND id = ? AND is_deleted = 0 LIMIT 1`,
       [businessId, Number(proposal.productId)],
     );
     if (!product) return { ok: false, message: 'The proposed product no longer exists for this business.' };

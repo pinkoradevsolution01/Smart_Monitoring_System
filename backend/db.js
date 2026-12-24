@@ -733,6 +733,7 @@ async function initDb() {
   const connection = await pool.getConnection();
   await connection.ping();
   await ensureUsersTableColumns();
+  await ensureColumn('products', 'is_deleted', 'TINYINT(1) NOT NULL DEFAULT 0');
   await ensureSalesAndCustomerRelations();
   await ensureLoyaltyLedgerSyncIdentity();
   await ensureActivationCodeColumns();

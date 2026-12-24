@@ -227,7 +227,11 @@ class DatabaseService {
   Future<List<Product>> getAllProducts() async {
     await _load();
     final List products = _store['products'] as List<dynamic>;
+    final archived = Set<int>.from(
+      (_store['archived_products'] as List?) ?? [],
+    );
     return products
+        .where((e) => !archived.contains(e['id']))
         .map((e) => Product.fromMap(Map<String, dynamic>.from(e)))
         .toList();
   }
@@ -249,11 +253,15 @@ class DatabaseService {
 
   Future<Product?> getProductByBarcode(String barcode) async {
     await _load();
+    final archived = Set<int>.from(
+      (_store['archived_products'] as List?) ?? [],
+    );
     final List products = _store['products'] as List<dynamic>;
     Map? match;
     for (final m in products) {
       final map = m as Map<String, dynamic>;
-      if ((map['barcode'] as String?) == barcode) {
+      if ((map['barcode'] as String?) == barcode &&
+          !archived.contains(map['id'])) {
         match = Map<String, dynamic>.from(map);
         break;
       }
@@ -264,12 +272,16 @@ class DatabaseService {
 
   Future<List<Product>> searchProducts(String query) async {
     await _load();
+    final archived = Set<int>.from(
+      (_store['archived_products'] as List?) ?? [],
+    );
     final q = query.toLowerCase();
     final List products = _store['products'] as List<dynamic>;
     final results = products.where((m) {
       final name = (m['name'] as String?)?.toLowerCase() ?? '';
       final barcode = (m['barcode'] as String?)?.toLowerCase() ?? '';
-      return name.contains(q) || barcode.contains(q);
+      return !archived.contains(m['id']) &&
+          (name.contains(q) || barcode.contains(q));
     }).toList();
     return results
         .map((e) => Product.fromMap(Map<String, dynamic>.from(e)))
@@ -291,14 +303,46 @@ class DatabaseService {
     return 1;
   }
 
-  Future<int> deleteProduct(int id) async {
+  Future<void> applyArchivedProducts(List<int> ids) async {
+    if (ids.isEmpty) return;
     await _load();
+    final archived = Set<int>.from(
+      (_store['archived_products'] as List?) ?? [],
+    );
+    archived.addAll(ids);
+    for (final id in ids) {
+      _bumpCounter('product', id);
+    }
+    _store['archived_products'] = archived.toList();
+    await _save();
+  }
+
+  Future<int> deleteProduct(
+    int id, {
+    bool requireCloudConfirmation = false,
+  }) async {
+    await _load();
+    if (requireCloudConfirmation) {
+      if (!BackendConfig.useRestBackend) {
+        throw StateError('Cloud connection is required to delete products.');
+      }
+      final businessId = _currentBusinessId();
+      if (businessId == null || businessId.isEmpty) {
+        throw StateError('Business sync is not ready. Sign in and try again.');
+      }
+      final response = await _api.postJson('products/$id/archive', body: {});
+      if (response is! Map || response['archived'] != true) {
+        throw StateError('The server did not confirm the product deletion.');
+      }
+      await applyArchivedProducts([id]);
+      return 1;
+    }
     final List products = List.from(_store['products'] as List<dynamic>);
     final before = products.length;
     products.removeWhere((m) => m['id'] == id);
     _store['products'] = products;
     await _save();
-    await _deleteRemoteRecord('products', id);
+    if (!requireCloudConfirmation) await _deleteRemoteRecord('products', id);
     _queueCloudSync();
     return before - products.length;
   }

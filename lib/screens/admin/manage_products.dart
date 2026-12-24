@@ -140,13 +140,26 @@ class _ManageProductsScreenState extends State<ManageProductsScreen> {
     );
 
     if (confirm == true && product.id != null) {
-      await _posService.deleteProduct(product.id!);
-      if (mounted) {
+      try {
+        await _posService.deleteProduct(
+          product.id!,
+          requireCloudConfirmation: true,
+        );
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text(AppLocalizations.t('product_deleted'))),
         );
+        await _loadProducts();
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Could not delete the product. Check your connection and permissions, then try again.',
+            ),
+          ),
+        );
       }
-      _loadProducts();
     }
   }
 

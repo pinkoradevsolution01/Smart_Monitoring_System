@@ -64,6 +64,36 @@ async function withServer(loaded, run) {
   }
 }
 
+test('a stale product sync cannot overwrite an archived product', async () => {
+  const executions = [];
+  const connection = {
+    async beginTransaction() {}, async commit() {}, async rollback() {}, release() {},
+    async execute(sql, params = []) {
+      executions.push({sql, params});
+      if (sql.includes('SELECT is_deleted FROM products')) return [[{is_deleted: 1}], []];
+      return [[], []];
+    },
+  };
+  const db = {
+    async query(sql) {
+      if (sql.includes('FROM users u INNER JOIN businesses b')) return [{business_id: 'business-a', role: 'owner', owner_email: 'owner@example.com'}];
+      if (sql.includes('FROM activation_code_requests r')) return [{activation_code: 'code-a', package_name: 'Standard', expires_at: null}];
+      if (sql.includes('SELECT id FROM businesses')) return [{id: 'business-a'}];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+    async getConnection() { return connection; },
+  };
+  const loaded = loadRouter(db);
+  try {
+    await withServer(loaded, async base => {
+      const response = await fetch(`${base}/api/sync/push`, {method: 'POST', headers: {Authorization: `Bearer ${ownerToken()}`, 'Content-Type': 'application/json'}, body: JSON.stringify({businessId: 'business-a', products: [{id: '7', business_id: 'business-a', name: 'Old product'}]})});
+      assert.equal(response.status, 200);
+      assert.equal(executions.some(call => call.sql.includes('INSERT INTO products')), false);
+      assert.deepEqual(executions.find(call => call.sql.includes('SELECT is_deleted')).params, ['business-a', '7']);
+    });
+  } finally { loaded.restore(); }
+});
+
 test('sync normalizes ISO timestamps and resolves loyalty records using customer_code', async () => {
   const executions = [];
   const connection = {

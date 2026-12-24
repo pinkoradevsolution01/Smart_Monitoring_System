@@ -650,6 +650,8 @@ function buildWhereClause(config, req, payload = {}, { includePrimaryKey = false
     params.push(businessId);
   }
 
+  if (config.table === 'products') clauses.push('is_deleted = 0');
+
   if (includePrimaryKey && config.pk && normalized[config.pk] !== undefined) {
     clauses.push(`${primaryKeyColumn} = ?`);
     params.push(normalized[config.pk]);
@@ -725,6 +727,7 @@ async function fetchById(config, req, id) {
 
   whereParts.push(`${primaryKeyColumn} = ?`);
   params.push(id);
+  if (config.table === 'products') whereParts.push('is_deleted = 0');
 
   const rows = await query(
     `SELECT * FROM ${config.table} WHERE ${whereParts.join(' AND ')} LIMIT 1`,
@@ -900,6 +903,21 @@ router.use(requireActiveBusiness, requireManagementRole);
 // The generic CRUD surface is management-only. Financial records have the
 // additional server-side package entitlement check before any SQL is run.
 router.use('/expenses', requireFinancialReporting);
+
+// Preserve historical references and make deletion durable across devices.
+router.post('/products/:id/archive', async (req, res) => {
+  const businessId = extractBusinessId(req);
+  if (!businessId) return res.status(403).json({ success: false, message: 'Business session required.' });
+  try {
+    const rows = await query('SELECT id FROM products WHERE business_id = ? AND id = ? LIMIT 1', [businessId, req.params.id]);
+    if (!rows.length) return res.status(404).json({ success: false, message: 'Product was not found in this business.' });
+    await query('UPDATE products SET is_deleted = 1 WHERE business_id = ? AND id = ?', [businessId, req.params.id]);
+    return res.json({ success: true, archived: true });
+  } catch (error) {
+    console.error('Product archive failed:', error);
+    return res.status(500).json({ success: false, message: 'Could not archive product.' });
+  }
+});
 
 // Customer IDs are auto-incrementing independently on every offline device
 // and in MySQL. Delete by the stable customer code instead of trusting a

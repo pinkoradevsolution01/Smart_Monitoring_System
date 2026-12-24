@@ -466,6 +466,13 @@ router.post('/push', async (req, res) => {
 
     if (Array.isArray(products)) {
       for (const product of products) {
+        // Lock the existing product so an archive racing this sync cannot be
+        // overwritten by a stale client. Archived rows are never revived.
+        const [existing] = await connection.execute(
+          'SELECT is_deleted FROM products WHERE business_id = ? AND id = ? FOR UPDATE',
+          [resolvedBusinessId, product.id],
+        );
+        if (existing.length && Number(existing[0].is_deleted) === 1) continue;
         await connection.execute(
           `INSERT INTO products
             (id, business_id, barcode, name, description, buying_price, category, selling_price, quantity, image_path, low_stock_threshold, shoe_sizes, size_type, expiration_date, created_at, updated_at)
@@ -876,6 +883,7 @@ router.get('/pull', async (req, res) => {
       attendanceArchive,
       activityLogs,
       products,
+      deletedProducts,
       suppliers,
       sales,
       saleItems,
@@ -903,7 +911,9 @@ router.get('/pull', async (req, res) => {
       query('SELECT * FROM attendance_schedule WHERE business_id = ?', [businessId]),
       query('SELECT * FROM attendance_archive WHERE business_id = ?', [businessId]),
       query('SELECT * FROM activity_logs WHERE business_id = ?', [businessId]),
-      query('SELECT * FROM products WHERE business_id = ?', [businessId]),
+      query('SELECT * FROM products WHERE business_id = ? AND is_deleted = 0', [businessId]),
+      // Separate archived rows so older clients do not restore them as active.
+      query('SELECT * FROM products WHERE business_id = ? AND is_deleted = 1', [businessId]),
       query('SELECT * FROM suppliers WHERE business_id = ?', [businessId]),
       query(
         `SELECT s.*, c.customer_code
@@ -935,6 +945,7 @@ router.get('/pull', async (req, res) => {
       attendanceArchive,
       activityLogs,
       products,
+      deletedProducts,
       suppliers,
       sales,
       saleItems,

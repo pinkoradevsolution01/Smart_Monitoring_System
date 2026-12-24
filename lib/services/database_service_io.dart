@@ -1141,7 +1141,12 @@ class DatabaseService {
   /// Retrieve all products, ordered by name
   Future<List<Product>> getAllProducts() async {
     final db = await database;
-    final maps = await db.query('products', orderBy: 'name');
+    await _ensureArchivedProducts(db);
+    final maps = await db.query(
+      'products',
+      where: 'id NOT IN (SELECT productId FROM archived_products)',
+      orderBy: 'name',
+    );
     return maps.map((map) => Product.fromMap(map)).toList();
   }
 
@@ -1156,9 +1161,11 @@ class DatabaseService {
   /// Get a product by its barcode
   Future<Product?> getProductByBarcode(String barcode) async {
     final db = await database;
+    await _ensureArchivedProducts(db);
     final maps = await db.query(
       'products',
-      where: 'barcode = ?',
+      where:
+          'barcode = ? AND id NOT IN (SELECT productId FROM archived_products)',
       whereArgs: [barcode],
     );
     if (maps.isEmpty) return null;
@@ -1168,9 +1175,11 @@ class DatabaseService {
   /// Search products by name (partial match)
   Future<List<Product>> searchProducts(String query) async {
     final db = await database;
+    await _ensureArchivedProducts(db);
     final maps = await db.query(
       'products',
-      where: 'name LIKE ? OR barcode LIKE ?',
+      where:
+          '(name LIKE ? OR barcode LIKE ?) AND id NOT IN (SELECT productId FROM archived_products)',
       whereArgs: ['%$query%', '%$query%'],
       orderBy: 'name',
     );
@@ -1208,10 +1217,59 @@ class DatabaseService {
   }
 
   /// Delete a product by its ID
-  Future<int> deleteProduct(int id) async {
+  Future<void> _ensureArchivedProducts(Database db) async {
+    await db.execute(
+      'CREATE TABLE IF NOT EXISTS archived_products (productId INTEGER PRIMARY KEY)',
+    );
+  }
+
+  Future<void> applyArchivedProducts(List<int> ids) async {
+    if (ids.isEmpty) return;
     final db = await database;
+    await _ensureArchivedProducts(db);
+    await db.transaction((txn) async {
+      for (final id in ids) {
+        await txn.insert('archived_products', {
+          'productId': id,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      // Do not reuse an archived cloud ID on a newly installed device.
+      final maxId = ids.reduce((a, b) => a > b ? a : b);
+      final updated = await txn.rawUpdate(
+        "UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'products'",
+        [maxId],
+      );
+      if (updated == 0) {
+        await txn.rawInsert(
+          "INSERT INTO sqlite_sequence(name, seq) VALUES ('products', ?)",
+          [maxId],
+        );
+      }
+    });
+  }
+
+  Future<int> deleteProduct(
+    int id, {
+    bool requireCloudConfirmation = false,
+  }) async {
+    final db = await database;
+    if (requireCloudConfirmation) {
+      if (!BackendConfig.useRestBackend) {
+        throw StateError('Cloud connection is required to delete products.');
+      }
+      final businessId = _currentBusinessId();
+      if (businessId == null || businessId.isEmpty) {
+        throw StateError('Business sync is not ready. Sign in and try again.');
+      }
+      final response = await _api.postJson('products/$id/archive', body: {});
+      if (response is! Map || response['archived'] != true) {
+        throw StateError('The server did not confirm the product deletion.');
+      }
+      await applyArchivedProducts([id]);
+      return 1;
+    }
     final rows = await db.delete('products', where: 'id = ?', whereArgs: [id]);
-    await _deleteRemoteRecord('products', id);
+    if (!requireCloudConfirmation) await _deleteRemoteRecord('products', id);
     _queueCloudSync();
     return rows;
   }
@@ -1219,9 +1277,11 @@ class DatabaseService {
   /// Get all products with stock below reorder level
   Future<List<Product>> getLowStockProducts() async {
     final db = await database;
+    await _ensureArchivedProducts(db);
     final maps = await db.query(
       'products',
-      where: 'quantity <= reorderLevel',
+      where:
+          'quantity <= reorderLevel AND id NOT IN (SELECT productId FROM archived_products)',
       orderBy: 'quantity ASC',
     );
     return maps.map((map) => Product.fromMap(map)).toList();
@@ -1230,9 +1290,11 @@ class DatabaseService {
   /// Get all products in a specific category
   Future<List<Product>> getProductsByCategory(String category) async {
     final db = await database;
+    await _ensureArchivedProducts(db);
     final maps = await db.query(
       'products',
-      where: 'category = ?',
+      where:
+          'category = ? AND id NOT IN (SELECT productId FROM archived_products)',
       whereArgs: [category],
       orderBy: 'name',
     );
@@ -3325,10 +3387,7 @@ class DatabaseService {
           // SQLite item IDs are device-local. A cloud item can have the same
           // numeric ID as an unrelated local row, so never reuse it here.
           itemMap['id'] = null;
-          await txn.insert(
-            'purchase_order_items',
-            itemMap,
-          );
+          await txn.insert('purchase_order_items', itemMap);
         }
         return orderId;
       }
@@ -3338,10 +3397,7 @@ class DatabaseService {
         final itemMap = item.copyWith(orderId: orderId).toMap();
         // See the matching update path above: local SQLite owns this ID.
         itemMap['id'] = null;
-        await txn.insert(
-          'purchase_order_items',
-          itemMap,
-        );
+        await txn.insert('purchase_order_items', itemMap);
       }
       return orderId;
     });

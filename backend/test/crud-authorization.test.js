@@ -49,6 +49,33 @@ async function withServer(router, run) {
   }
 }
 
+test('product archive is restricted to the verified business and management roles', async () => {
+  const calls = [];
+  const db = {
+    async query(sql, params = []) {
+      calls.push({sql, params});
+      if (sql.includes('FROM users u INNER JOIN businesses b')) return [{id: 'owner-a', business_id: 'business-a', role: 'owner', user_active: 1, business_active: 1, owner_email: 'owner@example.com'}];
+      if (sql.includes('FROM activation_code_requests r')) return [{activation_code: 'code-a', package_name: 'Standard', expires_at: null}];
+      if (sql.includes('SELECT id FROM products')) return [{id: '7'}];
+      if (sql.includes('UPDATE products SET is_deleted')) return {affectedRows: 1};
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+  const loaded = loadCrudRouter(db);
+  try {
+    await withServer(loaded.router, async base => {
+      const cashier = token({userId: 'owner-a', role: 'cashier', businessId: 'business-a'});
+      assert.equal((await fetch(`${base}/api/products/7/archive`, {method: 'POST', headers: {Authorization: `Bearer ${cashier}`}})).status, 403);
+      const owner = token({userId: 'owner-a', role: 'owner', businessId: 'business-a'});
+      const response = await fetch(`${base}/api/products/7/archive?businessId=business-b`, {method: 'POST', headers: {Authorization: `Bearer ${owner}`}});
+      assert.equal(response.status, 200);
+      assert.equal((await response.json()).archived, true);
+      const update = calls.find(call => call.sql.includes('UPDATE products SET is_deleted'));
+      assert.deepEqual(update.params, ['business-a', '7']);
+    });
+  } finally { loaded.restore(); }
+});
+
 test('generic business CRUD requires a management session and ignores a supplied businessId', async () => {
   const calls = [];
   const db = {

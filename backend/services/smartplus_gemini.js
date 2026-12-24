@@ -192,7 +192,7 @@ async function buildBusinessContext(businessId) {
     query(
       `SELECT name, quantity, low_stock_threshold, selling_price
          FROM products
-        WHERE business_id = ?
+        WHERE business_id = ? AND is_deleted = 0
         ORDER BY (quantity <= low_stock_threshold) DESC, quantity ASC
         LIMIT 20`,
       [businessId],

@@ -321,7 +321,8 @@ class SupabaseSyncService extends ChangeNotifier {
       // Never upload an empty or stale local snapshot before the canonical
       // cloud business records have completed their first merge.
       _pendingLocalPush = true;
-      _lastError = 'Waiting for the initial cloud restore before uploading changes.';
+      _lastError =
+          'Waiting for the initial cloud restore before uploading changes.';
       notifyListeners();
       return false;
     }
@@ -436,7 +437,8 @@ class SupabaseSyncService extends ChangeNotifier {
   Future<bool> syncPurchaseOrderForSmartPlus(String orderNumber) async {
     final normalizedOrderNumber = orderNumber.trim();
     if (!isConfigured || normalizedOrderNumber.isEmpty) {
-      _lastError = 'The supplier order cannot be synced before business setup is complete.';
+      _lastError =
+          'The supplier order cannot be synced before business setup is complete.';
       notifyListeners();
       return false;
     }
@@ -452,19 +454,25 @@ class SupabaseSyncService extends ChangeNotifier {
         final db = DatabaseService();
         final order = await db.getPurchaseOrderByNumber(normalizedOrderNumber);
         if (order == null || order.id == null) {
-          throw StateError('Supplier order $normalizedOrderNumber was not found on this device.');
+          throw StateError(
+            'Supplier order $normalizedOrderNumber was not found on this device.',
+          );
         }
 
         final supplier = await db.getSupplierById(order.supplierId);
         if (supplier == null) {
-          throw StateError('The supplier for $normalizedOrderNumber was not found.');
+          throw StateError(
+            'The supplier for $normalizedOrderNumber was not found.',
+          );
         }
 
         final productsById = <int, Product>{};
         for (final item in order.items) {
           final product = await db.getProductById(item.productId);
           if (product == null) {
-            throw StateError('Product ${item.productName} is missing from inventory.');
+            throw StateError(
+              'Product ${item.productName} is missing from inventory.',
+            );
           }
           productsById[item.productId] = product;
         }
@@ -2075,11 +2083,23 @@ class SupabaseSyncService extends ChangeNotifier {
     Map<String, dynamic> payload,
   ) async {
     try {
+      final deleted = payload['deletedProducts'];
+      if (deleted is List) {
+        final ids = deleted
+            .whereType<Map>()
+            .map((row) => int.tryParse('${row['id']}'))
+            .whereType<int>()
+            .toList();
+        await db.applyArchivedProducts(ids);
+      }
       final response = payload['products'] is List
           ? List<Map<String, dynamic>>.from(payload['products'] as List)
           : <Map<String, dynamic>>[];
 
-      final products = response.map((data) {
+      final archivedRows = deleted is List
+          ? deleted.whereType<Map>().map((row) => Map<String, dynamic>.from(row)).toList()
+          : <Map<String, dynamic>>[];
+      final products = [...response, ...archivedRows].map((data) {
         return Product(
           id: _asInt(data['id']),
           barcode: data['barcode'] ?? '',

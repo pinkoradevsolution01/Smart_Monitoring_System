@@ -97,7 +97,7 @@ function analyticsDb(calls) {
         assert.deepEqual(params, ['business-a']);
         return [{ low_stock_enabled: 1, discount_enabled: 1, supplier_delivery_enabled: 1, minimum_severity: 'info' }];
       }
-      if (sql.includes('WHERE business_id = ? AND quantity <= 0')) {
+      if (sql.includes('WHERE business_id = ? AND is_deleted = 0 AND quantity <= 0')) {
         assert.deepEqual(params, ['business-a']);
         return [];
       }
