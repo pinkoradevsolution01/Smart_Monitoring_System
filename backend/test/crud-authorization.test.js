@@ -49,6 +49,39 @@ async function withServer(router, run) {
   }
 }
 
+test('generated barcodes advance within the verified business', async () => {
+  const counters = new Map();
+  const connection = {
+    async beginTransaction() {}, async commit() {}, async rollback() {}, release() {},
+    async execute(sql, params) {
+      if (sql.includes('SELECT id FROM businesses')) return [[{id: 'business-a'}]];
+      if (sql.includes('SELECT last_number')) return [counters.has(params[0] + params[1]) ? [{last_number: counters.get(params[0] + params[1])}] : []];
+      if (sql.includes('SELECT barcode FROM products')) return [[{barcode: 'exm-000005'}]];
+      if (sql.includes('INSERT INTO product_barcode_sequences')) { counters.set(params[0] + params[1], params[2]); return [{}]; }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+  };
+  const db = {
+    async query(sql) {
+      if (sql.includes('FROM users u INNER JOIN businesses b')) return [{id: 'owner-a', business_id: 'business-a', role: 'owner', user_active: 1, business_active: 1, owner_email: 'owner@example.com'}];
+      if (sql.includes('FROM activation_code_requests r')) return [{activation_code: 'code-a', package_name: 'Standard', expires_at: null}];
+      throw new Error(`Unexpected SQL: ${sql}`);
+    },
+    async getConnection() { return connection; },
+  };
+  const loaded = loadCrudRouter(db);
+  try {
+    await withServer(loaded.router, async base => {
+      const owner = token({userId: 'owner-a', role: 'owner', businessId: 'business-a'});
+      const generate = prefix => fetch(`${base}/api/products/generate-barcode?businessId=business-b`, {method: 'POST', headers: {Authorization: `Bearer ${owner}`, 'Content-Type': 'application/json'}, body: JSON.stringify({prefix})});
+      assert.equal((await (await generate('exm')).json()).barcode, 'exm-000006');
+      assert.equal((await (await generate('EXM')).json()).barcode, 'EXM-000007');
+      assert.equal((await generate('bad-prefix')).status, 400);
+      assert.equal(counters.has('business-bexm'), false);
+    });
+  } finally { loaded.restore(); }
+});
+
 test('product archive is restricted to the verified business and management roles', async () => {
   const calls = [];
   const db = {

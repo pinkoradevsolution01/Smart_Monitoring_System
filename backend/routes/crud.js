@@ -904,6 +904,42 @@ router.use(requireActiveBusiness, requireManagementRole);
 // additional server-side package entitlement check before any SQL is run.
 router.use('/expenses', requireFinancialReporting);
 
+// Serialise barcode allocation per verified business, including existing and
+// archived product codes. Gaps are intentional if a form is cancelled.
+router.post('/products/generate-barcode', async (req, res) => {
+  const businessId = extractBusinessId(req);
+  const prefix = String(req.body?.prefix || '').trim();
+  if (!businessId || !/^[A-Za-z0-9]{1,24}$/.test(prefix)) {
+    return res.status(400).json({ success: false, message: 'Use an alphanumeric prefix of 1 to 24 characters.' });
+  }
+  const connection = await getConnection();
+  const sequencePrefix = prefix.toLowerCase();
+  try {
+    await connection.beginTransaction();
+    await connection.execute('SELECT id FROM businesses WHERE id = ? FOR UPDATE', [businessId]);
+    const [sequences] = await connection.execute('SELECT last_number FROM product_barcode_sequences WHERE business_id = ? AND prefix = ? FOR UPDATE', [businessId, sequencePrefix]);
+    const [products] = await connection.execute('SELECT barcode FROM products WHERE business_id = ? AND LOWER(barcode) LIKE ?', [businessId, `${sequencePrefix}-%`]);
+    let max = sequences.length ? Number(sequences[0].last_number) : 0;
+    for (const product of products) {
+      const value = String(product.barcode || '');
+      const match = /^([A-Za-z0-9]{1,24})-([0-9]+)$/.exec(value);
+      if (match && match[1].toLowerCase() === prefix.toLowerCase()) {
+        const n = Number(match[2]);
+        if (Number.isSafeInteger(n)) max = Math.max(max, n);
+      }
+    }
+    if (!Number.isSafeInteger(max + 1)) throw new Error('Barcode sequence limit reached.');
+    const number = max + 1;
+    await connection.execute('INSERT INTO product_barcode_sequences (business_id, prefix, last_number) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE last_number = VALUES(last_number)', [businessId, sequencePrefix, number]);
+    await connection.commit();
+    return res.json({success: true, barcode: `${prefix}-${String(number).padStart(6, '0')}`});
+  } catch (error) {
+    await connection.rollback();
+    console.error('Product barcode generation failed:', error);
+    return res.status(500).json({success: false, message: 'Could not generate a product barcode.'});
+  } finally { connection.release(); }
+});
+
 // Preserve historical references and make deletion durable across devices.
 router.post('/products/:id/archive', async (req, res) => {
   const businessId = extractBusinessId(req);

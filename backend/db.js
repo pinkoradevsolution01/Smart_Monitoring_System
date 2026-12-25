@@ -734,6 +734,12 @@ async function initDb() {
   await connection.ping();
   await ensureUsersTableColumns();
   await ensureColumn('products', 'is_deleted', 'TINYINT(1) NOT NULL DEFAULT 0');
+  await pool.execute(`CREATE TABLE IF NOT EXISTS product_barcode_sequences (
+    business_id VARCHAR(64) NOT NULL,
+    prefix VARCHAR(24) NOT NULL,
+    last_number BIGINT UNSIGNED NOT NULL DEFAULT 0,
+    PRIMARY KEY (business_id, prefix)
+  ) ENGINE=InnoDB`);
   await ensureSalesAndCustomerRelations();
   await ensureLoyaltyLedgerSyncIdentity();
   await ensureActivationCodeColumns();

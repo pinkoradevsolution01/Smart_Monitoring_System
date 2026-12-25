@@ -15,6 +15,8 @@ import '../../services/product_image_service.dart';
 import '../../services/product_image_recovery_service.dart';
 import '../shared/product_camera_launcher.dart';
 import '../../utils/app_localizations.dart';
+import '../../utils/product_barcode_format.dart';
+import '../../services/backend_api_service.dart';
 import '../../widgets/remote_product_image.dart';
 
 class ManageProductsScreen extends StatefulWidget {
@@ -742,6 +744,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
 
   late TextEditingController _nameController;
   late TextEditingController _barcodeController;
+  late TextEditingController _barcodePrefixController;
   late TextEditingController _descriptionController;
   late TextEditingController _categoryController;
   late TextEditingController _buyingPriceController;
@@ -763,6 +766,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
     final p = widget.product;
     _nameController = TextEditingController(text: p?.name ?? '');
     _barcodeController = TextEditingController(text: p?.barcode ?? '');
+    _barcodePrefixController = TextEditingController(text: ProductBarcodeFormat.defaultPrefix);
     _descriptionController = TextEditingController(text: p?.description ?? '');
     _categoryController = TextEditingController(text: p?.category ?? '');
     _buyingPriceController = TextEditingController(
@@ -804,6 +808,7 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
   void dispose() {
     _nameController.dispose();
     _barcodeController.dispose();
+    _barcodePrefixController.dispose();
     _descriptionController.dispose();
     _categoryController.dispose();
     _buyingPriceController.dispose();
@@ -1030,6 +1035,14 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
         throw Exception('Invalid reorder level: "$reorderLevelText"');
       }
 
+      if (widget.product == null && _barcodeController.text.trim().isEmpty) {
+        final prefix = _barcodePrefixController.text.trim();
+        final response = await ApiClient().postJson('products/generate-barcode', body: {'prefix': prefix});
+        if (response is! Map || response['success'] != true || response['barcode'] is! String) {
+          throw StateError('Could not generate a barcode. Please retry.');
+        }
+        _barcodeController.text = response['barcode'] as String;
+      }
       final selectedLocalImage =
           _imagePath != null &&
           !ProductImageService.isRemoteReference(_imagePath);
@@ -1139,10 +1152,19 @@ class _ProductFormDialogState extends State<ProductFormDialog> {
                   controller: _barcodeController,
                   decoration: InputDecoration(
                     labelText: AppLocalizations.t('barcode'),
+                    helperText: isEditing ? null : 'Leave blank to generate automatically when saved.',
                   ),
                   validator: (v) =>
-                      v?.trim().isEmpty ?? true ? 'Required' : null,
+                      isEditing && (v?.trim().isEmpty ?? true) ? 'Required' : null,
                 ),
+                if (!isEditing) ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _barcodePrefixController,
+                    decoration: const InputDecoration(labelText: 'Automatic barcode prefix', helperText: 'Example: exm-000001'),
+                    validator: (v) => _barcodeController.text.trim().isEmpty && !ProductBarcodeFormat.isValidPrefix((v ?? '').trim()) ? 'Use 1–24 letters or numbers.' : null,
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextFormField(
                   controller: _categoryController,
